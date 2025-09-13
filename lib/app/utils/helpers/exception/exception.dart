@@ -1,0 +1,243 @@
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:get/get.dart' hide FormData, MultipartFile, Response;
+import 'package:stripe_demo/app/utils/constants/app_strings.dart';
+import 'package:stripe_demo/app/utils/constants/custom_snack_bar.dart';
+import 'package:stripe_demo/app/utils/helpers/loading.dart';
+
+export 'package:flutter_gen/gen_l10n/app_localizations.dart';
+
+@immutable
+class UserFriendlyError {
+  const UserFriendlyError(this.title, this.description);
+  final String title;
+  final String description;
+}
+
+extension DioExceptionX on DioException {
+  /// context should pass for incase app works with Localization so the context is required
+  UserFriendlyError toUserFriendlyError() {
+    return type.toUserFriendlyError(
+      badResponseDesc: _statusCode(
+        response?.statusCode,
+      ),
+    );
+  }
+
+  String _statusCode(int? statusCode) {
+    final res = response?.data;
+    if (res is Map<String, dynamic>) {
+      if (res.containsKey('message')) {
+        return '${res['message']}';
+      }
+    }
+    return switch (statusCode) {
+      200 => AppStrings.T.code200,
+      201 => AppStrings.T.code201,
+      202 => AppStrings.T.code202,
+      301 => AppStrings.T.code301,
+      302 => AppStrings.T.code302,
+      304 => AppStrings.T.code304,
+      400 => AppStrings.T.code400,
+      401 => AppStrings.T.code401,
+      403 => AppStrings.T.code403,
+      404 => AppStrings.T.code404,
+      405 => AppStrings.T.code405,
+      409 => AppStrings.T.code409,
+      500 => AppStrings.T.code500,
+      503 => AppStrings.T.code503,
+      _ => AppStrings.T.badResponseDesc,
+    };
+  }
+}
+
+extension DioExceptionTypeX on DioExceptionType {
+  /// context should pass for incase app works with Localization so the context is required
+  UserFriendlyError toUserFriendlyError({
+    String? badResponseDesc,
+  }) {
+    switch (this) {
+      case DioExceptionType.connectionTimeout:
+        return UserFriendlyError(
+          AppStrings.T.sendTimeout,
+          AppStrings.T.sendTimeoutDesc,
+        );
+      case DioExceptionType.sendTimeout:
+        return UserFriendlyError(
+          AppStrings.T.sendTimeout,
+          AppStrings.T.sendTimeoutDesc,
+        );
+      case DioExceptionType.receiveTimeout:
+        return UserFriendlyError(
+          AppStrings.T.receiveTimeout,
+          AppStrings.T.receiveTimeoutDesc,
+        );
+      case DioExceptionType.badCertificate:
+        return UserFriendlyError(
+          AppStrings.T.badCertificate,
+          AppStrings.T.badCertificateDesc,
+        );
+      case DioExceptionType.badResponse:
+        return UserFriendlyError(
+          AppStrings.T.badResponse,
+          badResponseDesc ?? AppStrings.T.badResponseDesc,
+        );
+      case DioExceptionType.cancel:
+        return UserFriendlyError(
+          AppStrings.T.cancelReq,
+          AppStrings.T.cancelDesc,
+        );
+      case DioExceptionType.connectionError:
+        return UserFriendlyError(
+          AppStrings.T.connectionError,
+          AppStrings.T.connectionErrorDesc,
+        );
+      case DioExceptionType.unknown:
+        return UserFriendlyError(
+          AppStrings.T.unknown,
+          AppStrings.T.unknownDesc,
+        );
+    }
+  }
+}
+
+typedef ApiSuccessCallback<T> = void Function(T value);
+
+typedef ApiFailedCallback<T> = void Function(FailedState<T> value);
+
+extension ApiHandlingX<T> on Future<T> {
+  /// Must use handler it's a better way to handle request's response api calling
+  Future<void> handler(
+    Rx<ApiState>? state, {
+    bool isLoading = true,
+    ApiSuccessCallback<T>? onSuccess,
+    ApiFailedCallback<T>? onFailed,
+  }) async {
+    try {
+      if (state != null) {
+        state.value = LoadingState<dynamic>();
+      }
+      if (isLoading) Loading.show();
+
+      final response = await this;
+
+      if (state != null) {
+        state.value = SuccessState<T>(response);
+      }
+      onSuccess?.call(response);
+    } on DioException catch (e) {
+      final failedState = FailedState<T>(
+        statusCode: e.response?.statusCode ?? 0,
+        isRetirable: switch (e.type) {
+          DioExceptionType.connectionError ||
+          DioExceptionType.connectionTimeout ||
+          DioExceptionType.sendTimeout ||
+          DioExceptionType.receiveTimeout =>
+            true,
+          _ => false,
+        },
+        dioError: e,
+      );
+
+      if (state != null) {
+        state.value = failedState;
+      }
+      onFailed?.call((state?.value ?? failedState) as FailedState<T>);
+    } on Exception {
+      final failedState = FailedState<T>(
+        statusCode: 0,
+        isRetirable: false,
+        dioError: null,
+      );
+
+      if (state != null) {
+        state.value = failedState;
+      }
+      onFailed?.call((state?.value ?? failedState) as FailedState<T>);
+    } finally {
+      if (isLoading) Loading.dismiss();
+    }
+  }
+}
+
+extension RxApiStateX<T> on Rx<ApiState<T>> {
+  bool get isInitial => value is InitialState<T>;
+  bool get isLoading => value is LoadingState<T>;
+  bool get isSuccess => value is SuccessState<T>;
+  bool get isFailed => value is FailedState<T>;
+
+  SuccessState<T> get successState => value as SuccessState<T>;
+  FailedState<T> get failedState => value as FailedState<T>;
+}
+
+extension ApiStateX<T> on ApiState<T> {
+  bool get isInitial => this is InitialState<T>;
+  bool get isLoading => this is LoadingState<T>;
+  bool get isSuccess => this is SuccessState<T>;
+  bool get isFailed => this is FailedState<T>;
+
+  SuccessState<T> get successState => this as SuccessState<T>;
+  FailedState<T> get failedState => this as FailedState<T>;
+}
+
+sealed class ApiState<T> {
+  static Rx<ApiState<dynamic>> initial() => InitialState<dynamic>().obs;
+}
+
+class SuccessState<T> extends ApiState<T> {
+  SuccessState(this.value);
+  T value;
+}
+
+class InitialState<T> extends ApiState<T> {}
+
+class LoadingState<T> extends ApiState<T> {}
+
+class FailedState<T> extends ApiState<T> {
+  FailedState({
+    required this.isRetirable,
+    required this.statusCode,
+    required this.dioError,
+  });
+  bool isRetirable;
+  UserFriendlyError get error =>
+      dioError?.toUserFriendlyError() ??
+      UserFriendlyError(
+        AppStrings.T.apiError,
+        AppStrings.T.apiErrorDescription,
+      );
+
+  Response<T>? get response {
+    if (dioError?.response is Response<T>) {
+      return dioError!.response! as Response<T>;
+    }
+    return null;
+  }
+
+  DioException? dioError;
+
+  int statusCode;
+
+  void showToast() {
+    Get.showSnackbar(
+      AppSnackBar.error(
+        // title: error.title,
+        message: (dioError?.response?.data['message'] as String?) ??
+            error.description,
+      ),
+    );
+  }
+}
+
+class AppSuccessSnackBar extends GetSnackBar {
+  const AppSuccessSnackBar({super.key, super.title, super.message})
+      : super(
+          icon: const Icon(Icons.done, color: Colors.green),
+          borderColor: Colors.green,
+          borderRadius: 10,
+          padding: const EdgeInsets.all(12),
+          duration: const Duration(seconds: 2),
+          snackPosition: SnackPosition.TOP,
+          margin: const EdgeInsets.symmetric(horizontal: 16),
+        );
+}
